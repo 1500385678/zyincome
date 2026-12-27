@@ -14,7 +14,7 @@ GitHub Actions (.github/workflows/release-desktop.yml)
    ├─ prepare         → 在同仓创建 Draft Release (vX.Y.Z)
    ├─ build-windows   → windows-latest：前端构建 + CPython 3.12.10 嵌入运行时
    │                    + NSIS 安装包 + latest.yml，直传 Draft Release
-   ├─ build-macos     → macos-26 (arm64) & macos-15-intel (x64)：
+   ├─ build-macos     → macos-15 (arm64) & macos-15-intel (x64)：
    │                    uv 可迁移 CPython 3.12 运行时 + DMG/ZIP + ad-hoc 签名
    │                    + 打包态后端冒烟，直传 Draft Release
    ├─ mac-manifest    → 下载 4 个 macOS 包，生成合并 latest-mac.yml 并上传
@@ -134,7 +134,7 @@ node desktop\scripts\verify-release.mjs 1.0.1
 ### 3.2 常见问题
 
 - **macOS 首次打开提示「无法验证开发者 / 已损坏」**：ad-hoc 签名未公证。执行 `xattr -cr "/Applications/zyincome.app"` 或在「系统设置 → 隐私与安全性」点「仍要打开」。
-- **macOS runner 标签**：arm64 用 `macos-26`，x64 用 `macos-15-intel`。`macos-latest` 已迁到 macOS 26 arm64，不要用于 x64 构建。
+- **macOS runner 标签**：arm64 用 `macos-15`，x64 用 `macos-15-intel`。`macos-latest` 会随 GitHub 迁移漂移，不要用。arm64 偶发排队 15 分钟被取消 → 在 Actions 页对失败 run 点 **Re-run failed jobs**。
 - **`npm ci` 报 lock 不同步**：在 `desktop/` 或 `frontend/` 跑 `npm install --package-lock-only --no-audit --no-fund` 更新锁文件后提交。
 - **Windows 打包失败且报 `Get-FileHash` 找不到**：用 `powershell.exe`（Windows PowerShell 5.1）而不是 pwsh 7 跑 `build-backend.ps1`。
 - **升级 Python 依赖锁（Windows）**：
