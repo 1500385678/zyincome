@@ -1,0 +1,296 @@
+name: Release zyincome Desktop (Windows + macOS)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version without leading v (e.g. 1.0.0). Blank = desktop/package.json"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+env:
+  NODE_VERSION: "22"
+
+jobs:
+  prepare:
+    name: Prepare Draft Release
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      tag: ${{ steps.ver.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: ver
+        shell: bash
+        run: |
+          if [ -n "${{ inputs.version }}" ]; then
+            VERSION="${{ inputs.version }}"
+          elif [[ "${GITHUB_REF_TYPE}" == "tag" && "${GITHUB_REF_NAME}" == v* ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            VERSION="$(node -p "require('./desktop/package.json').version")"
+          fi
+          VERSION="${VERSION#v}"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=v${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "Resolved release version: ${VERSION} (tag: v${VERSION})"
+
+      - name: Ensure draft Release exists on zyincome
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REL_VERSION: ${{ steps.ver.outputs.version }}
+          REL_TAG: ${{ steps.ver.outputs.tag }}
+        run: |
+          set -euo pipefail
+          cat <<EOF > release-notes.md
+          ## zyincome Desktop ${REL_TAG}
+
+          ### 下载安装包
+          - **Windows (x64)**：\`zyincome-Setup-${REL_VERSION}.exe\`（一键安装，支持应用内自动更新）
+          - **macOS Apple Silicon (M1–M4)**：\`zyincome-${REL_VERSION}-mac-arm64.dmg\`
+          - **macOS Intel (x64)**：\`zyincome-${REL_VERSION}-mac-x64.dmg\`
+
+          ### 内置能力
+          - 内置完整 Python 后端运行时（Windows 为嵌入版 CPython 3.12 + 锁定依赖；macOS 为可迁移 CPython 3.12）
+          - 内置前端界面，启动后自动拉起本地服务（127.0.0.1 随机端口）
+          - Windows 版接入 GitHub Releases 整包自动更新（\`latest.yml\`）；macOS 提供 \`latest-mac.yml\`
+
+          > **macOS 首次打开提示**：安装包采用免费 ad-hoc 签名（未经过 Apple 公证），首次打开若提示无法验证开发者，请在终端执行一次：
+          > \`\`\`bash
+          > xattr -cr "/Applications/zyincome.app"
+          > \`\`\`
+          > 或在「系统设置 → 隐私与安全性」中点击「仍要打开」。
+
+          > 首次使用请在应用内「设置 → 模型」配置你的模型服务商与 API Key。
+          EOF
+
+          if gh release view "$REL_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $REL_TAG already exists; updating title & notes..."
+            gh release edit "$REL_TAG" --repo "$GITHUB_REPOSITORY" --title "zyincome Desktop ${REL_TAG}" --notes-file release-notes.md
+          else
+            echo "Creating draft release $REL_TAG..."
+            gh release create "$REL_TAG" --repo "$GITHUB_REPOSITORY" --target main --draft --title "zyincome Desktop ${REL_TAG}" --notes-file release-notes.md
+          fi
+
+  build-windows:
+    name: Build & Upload Windows (NSIS x64)
+    needs: prepare
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build frontend
+        working-directory: frontend
+        shell: bash
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+
+      - name: Install desktop dependencies
+        working-directory: desktop
+        shell: bash
+        run: npm ci --no-audit --no-fund
+
+      - name: Sync desktop version
+        working-directory: desktop
+        shell: pwsh
+        env:
+          REL_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          node -e "const fs=require('fs');const p='package.json';const j=JSON.parse(fs.readFileSync(p,'utf8'));j.version=process.env.REL_VERSION;fs.writeFileSync(p,JSON.stringify(j,null,2)+'\n');"
+
+      - name: Build embedded backend runtime (hash-locked, CPython 3.12.10)
+        working-directory: desktop
+        shell: pwsh
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build-backend.ps1 -Clean
+
+      - name: Package Windows NSIS installer
+        working-directory: desktop
+        shell: bash
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: npx electron-builder --win nsis --x64 --publish never
+
+      - name: Stage Windows artifacts, generate latest.yml & upload to Release
+        working-directory: desktop
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REL_VERSION: ${{ needs.prepare.outputs.version }}
+          REL_TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          New-Item -ItemType Directory -Force -Path win-out | Out-Null
+          Copy-Item dist/zyincome-Setup-*.exe win-out/
+          if (Test-Path dist/zyincome-Setup-*.exe.blockmap) {
+            Copy-Item dist/zyincome-Setup-*.exe.blockmap win-out/
+          }
+          node scripts/gen-update-yml.mjs --platform win --version $env:REL_VERSION --dir win-out --out win-out/latest.yml
+          Get-ChildItem win-out | Select-Object Name, Length
+          Get-Content win-out/latest.yml
+          $files = (Get-ChildItem win-out -File).FullName
+          gh release upload $env:REL_TAG @files --repo $env:GITHUB_REPOSITORY --clobber
+
+  build-macos:
+    name: Build & Upload macOS (${{ matrix.arch }})
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-15
+          - arch: x64
+            runner: macos-15-intel
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Build frontend
+        working-directory: frontend
+        shell: bash
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+
+      - name: Install desktop dependencies
+        working-directory: desktop
+        shell: bash
+        run: npm ci --no-audit --no-fund
+
+      - name: Sync desktop version
+        working-directory: desktop
+        shell: bash
+        env:
+          REL_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          node -e "const fs=require('fs');const p='package.json';const j=JSON.parse(fs.readFileSync(p,'utf8'));j.version=process.env.REL_VERSION;fs.writeFileSync(p,JSON.stringify(j,null,2)+'\n');"
+
+      - uses: astral-sh/setup-uv@v6
+
+      - name: Build macOS backend runtime (relocatable CPython 3.12)
+        shell: bash
+        run: bash desktop/scripts/build-backend-mac.sh
+
+      - name: Package macOS ${{ matrix.arch }} (DMG + ZIP)
+        working-directory: desktop
+        shell: bash
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: npx electron-builder --mac dmg zip --${{ matrix.arch }} --publish never
+
+      - name: Smoke test packaged macOS backend
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP_BUNDLE="$(find desktop/dist -maxdepth 3 -name '*.app' -type d | head -n 1)"
+          test -n "$APP_BUNDLE"
+          echo "App bundle: $APP_BUNDLE"
+          PYDIR="$APP_BUNDLE/Contents/Resources/backend/python/bin"
+          PY="$PYDIR/$(ls "$PYDIR" | grep -E '^python3\.[0-9]+$' | head -n 1)"
+          echo "Using backend python: $PY"
+          PORT=8399
+          "$PY" -c "import api_server; raise SystemExit(api_server.serve_main())" --host 127.0.0.1 --port "$PORT" > /tmp/mac-backend.log 2>&1 &
+          SRV=$!
+          READY=0
+          for i in $(seq 1 90); do
+            if curl -fsS "http://127.0.0.1:${PORT}/api/setup/status" > /dev/null 2>&1; then READY=1; break; fi
+            if ! kill -0 "$SRV" 2>/dev/null; then break; fi
+            sleep 1
+          done
+          if [ "$READY" -ne 1 ]; then
+            echo "backend failed to become ready"; tail -40 /tmp/mac-backend.log; kill "$SRV" 2>/dev/null || true; exit 1
+          fi
+          curl -fsS "http://127.0.0.1:${PORT}/" | head -c 200
+          echo
+          curl -fsS "http://127.0.0.1:${PORT}/api/setup/status" | head -c 200
+          echo
+          kill "$SRV" 2>/dev/null || true
+          wait "$SRV" 2>/dev/null || true
+          tail -10 /tmp/mac-backend.log
+          echo "macOS ${{ matrix.arch }} packaged backend smoke test PASSED"
+
+      - name: Stage macOS artifacts & upload to Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REL_TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p mac-out
+          cp desktop/dist/zyincome-*-mac-${{ matrix.arch }}.dmg mac-out/
+          cp desktop/dist/zyincome-*-mac-${{ matrix.arch }}.zip mac-out/
+          for f in desktop/dist/zyincome-*-mac-${{ matrix.arch }}.*.blockmap; do
+            [ -f "$f" ] && cp "$f" mac-out/ || true
+          done
+          ls -lh mac-out/
+          gh release upload "$REL_TAG" mac-out/* --repo "$GITHUB_REPOSITORY" --clobber
+
+  mac-manifest:
+    name: Generate combined latest-mac.yml
+    needs: [prepare, build-macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Download macOS artifacts from the Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REL_TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p mac-out
+          gh release download "$REL_TAG" --repo "$GITHUB_REPOSITORY" --dir mac-out --clobber \
+            --pattern 'zyincome-*-mac-*.dmg' --pattern 'zyincome-*-mac-*.zip' --pattern 'zyincome-*-mac-*.blockmap'
+          ls -lh mac-out
+
+      - name: Generate latest-mac.yml & upload
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REL_VERSION: ${{ needs.prepare.outputs.version }}
+          REL_TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          set -euo pipefail
+          node desktop/scripts/gen-update-yml.mjs --platform mac --version "$REL_VERSION" --dir mac-out --out mac-out/latest-mac.yml
+          cat mac-out/latest-mac.yml
+          gh release upload "$REL_TAG" mac-out/latest-mac.yml --repo "$GITHUB_REPOSITORY" --clobber
+
+  publish-release:
+    name: Publish Final Release
+    needs: [prepare, build-windows, build-macos, mac-manifest]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish Release as latest on zyincome
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REL_TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          set -euo pipefail
+          gh release edit "$REL_TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+          gh release view "$REL_TAG" --repo "$GITHUB_REPOSITORY" --json tagName,isDraft,url,publishedAt,assets --jq '{tagName, isDraft, url, publishedAt, assets: [.assets[] | {name, size}]}'

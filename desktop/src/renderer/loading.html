@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>zyincome</title>
+    <style>
+      * { box-sizing: border-box; }
+      html, body { height: 100%; margin: 0; }
+      body {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: radial-gradient(circle at 50% 35%, #14213a 0%, #0b1322 62%, #070c16 100%);
+        color: #e9d8a6;
+        font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+        user-select: none;
+      }
+      main { display: flex; flex-direction: column; align-items: center; gap: 18px; }
+      .logo {
+        width: 128px;
+        height: 128px;
+        border-radius: 26px;
+        box-shadow: 0 18px 60px rgba(0, 0, 0, 0.45);
+      }
+      .name { font-size: 30px; font-weight: 700; letter-spacing: 0.06em; color: #f0c24b; }
+      .tag { font-size: 12px; letter-spacing: 0.42em; color: rgba(233, 216, 166, 0.55); margin-top: -10px; }
+      .status { margin-top: 12px; font-size: 13px; color: rgba(233, 216, 166, 0.72); }
+      .bar {
+        width: 180px;
+        height: 3px;
+        border-radius: 3px;
+        background: rgba(240, 194, 75, 0.16);
+        overflow: hidden;
+        position: relative;
+      }
+      .bar::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        width: 40%;
+        border-radius: 3px;
+        background: linear-gradient(90deg, transparent, #f0c24b, transparent);
+        animation: slide 1.3s ease-in-out infinite;
+      }
+      @keyframes slide {
+        0% { transform: translateX(-120%); }
+        100% { transform: translateX(320%); }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <img class="logo" src="../../build/icon.png" alt="zyincome" />
+      <div class="name">zyincome</div>
+      <div class="tag">WEALTH</div>
+      <div class="bar" aria-hidden="true"></div>
+      <div class="status">正在启动本地服务…</div>
+    </main>
+  </body>
+</html>

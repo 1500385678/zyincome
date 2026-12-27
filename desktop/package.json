@@ -1,0 +1,117 @@
+{
+  "name": "zyincome-desktop",
+  "productName": "zyincome",
+  "version": "1.0.0",
+  "private": true,
+  "description": "zyincome 桌面端（Windows + macOS）：拉起内置的 zyincome 本地服务并加载界面；整包更新走 electron-updater + GitHub Releases",
+  "author": "zyincome",
+  "type": "module",
+  "main": "src/main/index.js",
+  "scripts": {
+    "start": "electron .",
+    "dist:win": "electron-builder --win nsis --x64",
+    "dist:mac": "electron-builder --mac dmg zip",
+    "release": "node scripts/release.mjs",
+    "release:win": "node scripts/release.mjs --win",
+    "release:mac": "node scripts/release.mjs --mac"
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
+  },
+  "devDependencies": {
+    "electron": "40.10.6",
+    "electron-builder": "^26.0.0"
+  },
+  "build": {
+    "appId": "cn.zyincome.desktop",
+    "productName": "zyincome",
+    "afterPack": "scripts/after-pack.mjs",
+    "directories": {
+      "output": "dist"
+    },
+    "electronLanguages": [
+      "zh-CN",
+      "en-US"
+    ],
+    "files": [
+      "package.json",
+      "src/**/*",
+      "build/icon.ico",
+      "build/icon.png"
+    ],
+    "extraResources": [
+      {
+        "from": "runtime/backend",
+        "to": "backend"
+      },
+      {
+        "from": "../LICENSE",
+        "to": "licenses/LICENSE"
+      },
+      {
+        "from": "../NOTICE",
+        "to": "licenses/NOTICE"
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "artifactName": "zyincome-Setup-${version}.${ext}",
+      "shortcutName": "zyincome",
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "deleteAppDataOnUninstall": false
+    },
+    "mac": {
+      "icon": "build/icon.png",
+      "category": "public.app-category.finance",
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false,
+      "extendInfo": {
+        "NSAppTransportSecurity": {
+          "NSAllowsArbitraryLoads": true
+        }
+      },
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "zyincome-${version}-mac-${arch}.${ext}"
+    },
+    "dmg": {
+      "title": "zyincome ${version}",
+      "artifactName": "zyincome-${version}-mac-${arch}.${ext}"
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "1500385678",
+        "repo": "zyincome",
+        "releaseType": "release"
+      }
+    ]
+  }
+}
