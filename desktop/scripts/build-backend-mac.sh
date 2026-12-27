@@ -44,6 +44,10 @@ RB_PY="$RUNTIME/python/bin/$(basename "$PY_BIN")"
 chmod +x "$RB_PY"
 test -x "$RB_PY"
 
+# uv-managed CPython ships an EXTERNALLY-MANAGED marker that blocks
+# `uv pip install --system`; this runtime copy is ours to install into.
+find "$RUNTIME/python/lib" -maxdepth 2 -name EXTERNALLY-MANAGED -delete 2>/dev/null || true
+
 export UV_LINK_MODE=copy
 echo "[mac-runtime] installing base requirements"
 uv pip install --system --python "$RB_PY" -r "$ROOT/agent/requirements.txt"

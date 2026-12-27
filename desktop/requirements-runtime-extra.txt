@@ -1,3 +1,5 @@
 # Extra runtime dependencies installed on top of the base closure.
 # Native Anthropic Messages adapter (zyincome default model: DeepSeek-Flash via MiniMax).
-langchain-anthropic>=1.3.0,<2
+# Must stay compatible with the langchain-core pinned in requirements-windows-lock.txt
+# (1.9.2 -> langchain-anthropic 1.9.0 is the newest release that accepts it).
+langchain-anthropic>=1.8.0,<1.9.1

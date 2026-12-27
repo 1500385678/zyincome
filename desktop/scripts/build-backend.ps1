@@ -114,7 +114,7 @@ if (-not (Test-Path -LiteralPath (Join-Path $frontendDist 'index.html'))) {
 }
 $requirementsLock = Join-Path $electronRoot 'requirements-windows-lock.txt'
 if (-not (Test-Path -LiteralPath $requirementsLock)) {
-    throw 'desktop/electron/requirements-windows-lock.txt is missing. Windows packaging requires its platform-specific hash-locked dependencies.'
+    throw 'desktop/requirements-windows-lock.txt is missing. Windows packaging requires its platform-specific hash-locked dependencies.'
 }
 
 $curl = Join-Path $env:SystemRoot 'System32\curl.exe'
@@ -223,10 +223,25 @@ if ($installExitCode -ne 0) {
 # of the hash-locked base closure (it is not part of the base lock).
 $runtimeExtra = Join-Path $electronRoot 'requirements-runtime-extra.txt'
 if (Test-Path -LiteralPath $runtimeExtra) {
+    # Pin every package from the hash-locked closure so the extra install only
+    # ADDS new distributions; without this, pip silently upgrades langchain-core
+    # (and friends) inside --target and leaves two dist-info directories, which
+    # then fails `pip check`.
+    New-Item -ItemType Directory -Path $cacheRoot -Force | Out-Null
+    $extraConstraints = Join-Path $cacheRoot 'runtime-extra-constraints.txt'
+    $constraintLines = @(
+        Get-Content -LiteralPath $requirementsLock | ForEach-Object {
+            if ($_ -match '^([A-Za-z0-9][A-Za-z0-9._-]*)==([^\s\\]+)') {
+                "$($Matches[1])==$($Matches[2])"
+            }
+        }
+    )
+    Set-Content -LiteralPath $extraConstraints -Value $constraintLines -Encoding Ascii
     & $BuildPython -m pip install `
         --disable-pip-version-check `
         --upgrade `
         --target $sitePackages `
+        --constraint $extraConstraints `
         --requirement $runtimeExtra
     if ($LASTEXITCODE -ne 0) {
         throw 'Installing the extra runtime requirements failed.'
